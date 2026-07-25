@@ -1,0 +1,106 @@
+import React, { createContext, useContext, useState, useEffect } from "react";
+import { dbAPI } from "@/lib/db";
+import type { Session } from "@/types/db";
+
+interface AuthContextType {
+  session: Session | null;
+  loading: boolean;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  claimAccount: (username: string, password: string) => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [session, setSession] = useState<Session | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    // Initialize session
+    const initSession = async () => {
+      try {
+        const initialSession = await dbAPI.getSession();
+        setSession(initialSession);
+      } catch (error) {
+        console.error('Failed to get session:', error);
+        setSession(null);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    initSession();
+
+    // Subscribe to auth changes
+    const unsubscribe = dbAPI.onAuthStateChange((newSession) => {
+      setSession(newSession);
+      setLoading(false);
+    });
+
+    // Listen for database updates
+    const handleDbUpdate = () => {
+      dbAPI.getSession().then(setSession).catch(console.error);
+    };
+    
+    window.addEventListener("classvault-db-update", handleDbUpdate);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener("classvault-db-update", handleDbUpdate);
+    };
+  }, []);
+
+  const login = async (username: string, password: string) => {
+    try {
+      const newSession = await dbAPI.login(username, password);
+      setSession(newSession);
+    } catch (error) {
+      console.error('Login error:', error);
+      throw error;
+    }
+  };
+
+  const logout = async () => {
+    try {
+      await dbAPI.logout();
+      setSession(null);
+    } catch (error) {
+      console.error('Logout error:', error);
+      throw error;
+    }
+  };
+
+  const claimAccount = async (username: string, password: string) => {
+    try {
+      const newSession = await dbAPI.claimAccount(username, password);
+      setSession(newSession);
+    } catch (error) {
+      console.error('Claim account error:', error);
+      throw error;
+    }
+  };
+
+  const value = {
+    session,
+    loading,
+    login,
+    logout,
+    claimAccount,
+  };
+
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (context === undefined) {
+    throw new Error("useAuth must be used within an AuthProvider");
+  }
+  return context;
+};
+
